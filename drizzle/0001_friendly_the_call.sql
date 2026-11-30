@@ -1,0 +1,1 @@
+DROP INDEX "idx_sale_items_product_id";

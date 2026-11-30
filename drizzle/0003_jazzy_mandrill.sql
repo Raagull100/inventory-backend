@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "uq_products_sku_lower" ON "products" USING btree (lower("sku"));
