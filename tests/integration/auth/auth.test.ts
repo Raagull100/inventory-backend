@@ -1,8 +1,10 @@
+import { eq } from 'drizzle-orm';
 import jwt from 'jsonwebtoken';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { env } from '../../../src/config/env';
 import { db } from '../../../src/db';
+import { users } from '../../../src/db/schema';
 import { closeTestDb, resetAndSeedAuthUsers } from '../../helpers/testDb';
 import { app } from '../../../src/app';
 
@@ -130,6 +132,44 @@ describe('Auth integration (real PostgreSQL)', () => {
       .get('/auth/me')
       .set('Authorization', `Bearer ${expiredToken}`);
     expect(expiredRes.status).toBe(401);
+
+    // Malformed auth scheme (Basic instead of Bearer)
+    const basicRes = await request(app)
+      .get('/auth/me')
+      .set('Authorization', 'Basic dXNlcjpwYXNz');
+    expect(basicRes.status).toBe(401);
+
+    // Correctly signed JWT with malformed non-UUID sub -> 401 (not 400)
+    const badSubToken = jwt.sign(
+      { sub: 'not-a-uuid', email: 'admin@inventory.local', role: 'ADMIN' },
+      env.JWT_SECRET,
+      { expiresIn: '1h' }
+    );
+    const badSubRes = await request(app)
+      .get('/auth/me')
+      .set('Authorization', `Bearer ${badSubToken}`);
+    expect(badSubRes.status).toBe(401);
+    expect(badSubRes.body.error.code).toBe('UNAUTHORIZED');
+  });
+
+  it('reflects DB role change immediately even with an older JWT', async () => {
+    const loginRes = await request(app)
+      .post('/auth/login')
+      .send({ email: 'staff@inventory.local', password: 'Staff@123' });
+    const oldStaffToken = loginRes.body.token;
+    const staffId = loginRes.body.user.id;
+
+    // Promote STAFF -> ADMIN in DB
+    await db.update(users).set({ role: 'ADMIN' }).where(eq(users.id, staffId));
+    try {
+      const meRes = await request(app)
+        .get('/auth/me')
+        .set('Authorization', `Bearer ${oldStaffToken}`);
+      expect(meRes.status).toBe(200);
+      expect(meRes.body.user.role).toBe('ADMIN');
+    } finally {
+      await db.update(users).set({ role: 'STAFF' }).where(eq(users.id, staffId));
+    }
   });
 
   it('GET /health returns 200 when DB is connected and 503 when DB is unavailable', async () => {

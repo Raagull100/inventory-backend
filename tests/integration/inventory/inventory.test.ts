@@ -300,6 +300,35 @@ describe('Inventory adjustments & movement ledger integration (real PostgreSQL)'
     expect((await request(app).get('/inventory/movements?movementType=BAD').set('Authorization', `Bearer ${staffToken}`)).status).toBe(400);
     expect((await request(app).get('/inventory/movements?page=0').set('Authorization', `Bearer ${staffToken}`)).status).toBe(400);
     expect((await request(app).get('/inventory/movements?limit=101').set('Authorization', `Bearer ${staffToken}`)).status).toBe(400);
+
+    // Remaining filter combinations + out-of-range page + boundary limits (1 and 100)
+    const prodAndType = await request(app)
+      .get(`/inventory/movements?productId=${productId}&movementType=ADJUSTMENT_IN`)
+      .set('Authorization', `Bearer ${staffToken}`);
+    expect(prodAndType.status).toBe(200);
+    expect(prodAndType.body.items).toHaveLength(1);
+
+    const prodAndUser = await request(app)
+      .get(`/inventory/movements?productId=${productId}&userId=${staffId}`)
+      .set('Authorization', `Bearer ${staffToken}`);
+    expect(prodAndUser.status).toBe(200);
+    expect(prodAndUser.body.items).toHaveLength(1);
+
+    const typeAndUser = await request(app)
+      .get(`/inventory/movements?movementType=ADJUSTMENT_IN&userId=${staffId}`)
+      .set('Authorization', `Bearer ${staffToken}`);
+    expect(typeAndUser.status).toBe(200);
+    expect(typeAndUser.body.items).toHaveLength(1);
+
+    const outOfRangePage = await request(app)
+      .get('/inventory/movements?page=99&limit=2')
+      .set('Authorization', `Bearer ${staffToken}`);
+    expect(outOfRangePage.status).toBe(200);
+    expect(outOfRangePage.body.items).toEqual([]);
+    expect(outOfRangePage.body.pagination).toEqual({ page: 99, limit: 2, total: 3, totalPages: 2 });
+
+    expect((await request(app).get('/inventory/movements?limit=1').set('Authorization', `Bearer ${staffToken}`)).body.items).toHaveLength(1);
+    expect((await request(app).get('/inventory/movements?limit=100').set('Authorization', `Bearer ${staffToken}`)).body.items).toHaveLength(3);
   });
 
   it('supports exact depletion to 0 and end-to-end consistency across adjustment, product detail, and ledger', async () => {

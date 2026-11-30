@@ -80,9 +80,12 @@ describe('Sales, concurrency & cancellation integration (real PostgreSQL)', () =
       totalAmount: '188.48',
       createdById: staffId,
     });
-    expect(res.body.sale.saleNumber).toMatch(/^SALE-\d{8}-[A-F0-9]{8}$/);
+    expect(res.body.sale.saleNumber).toMatch(/^SALE-\d{8}-[A-F0-9]{16}$/);
     expect(res.body.items).toHaveLength(2);
-    expect(res.body.items.map((item: { productName: string }) => item.productName)).toEqual(['Mouse', 'Keyboard']);
+    expect(res.body.items.map((item: { productName: string }) => item.productName).sort()).toEqual([
+      'Keyboard',
+      'Mouse',
+    ]);
 
     const [pADetail, pBDetail, movements] = await Promise.all([
       request(app).get(`/products/${prodAId}`).set('Authorization', `Bearer ${staffToken}`),
@@ -94,6 +97,51 @@ describe('Sales, concurrency & cancellation integration (real PostgreSQL)', () =
     expect(pBDetail.body.product.currentStock).toBe(2);
     expect(movements.body.items).toHaveLength(2);
     expect(movements.body.items.every((m: { referenceId: string }) => m.referenceId === res.body.sale.id)).toBe(true);
+
+    // GET /sales/:id returns full sale totals & line item details
+    const detailRes = await request(app)
+      .get(`/sales/${res.body.sale.id}`)
+      .set('Authorization', `Bearer ${staffToken}`);
+    expect(detailRes.status).toBe(200);
+    expect(detailRes.body.sale.totalAmount).toBe('188.48');
+    expect(detailRes.body.items).toHaveLength(2);
+    const itemA = detailRes.body.items.find((i: { productId: string }) => i.productId === prodAId);
+    expect(itemA).toMatchObject({
+      productName: 'Mouse',
+      productSku: 'SALE-A',
+      quantity: 2,
+      unitPrice: '19.99',
+      lineTotal: '39.98',
+    });
+  });
+
+  it('POST /sales rejects unauthenticated, empty items, invalid/unknown productId, and top-level totalAmount', async () => {
+    expect((await request(app).post('/sales').send({ items: [{ productId: prodAId, quantity: 1 }] })).status).toBe(401);
+    expect((await request(app).post('/sales').set('Authorization', `Bearer ${staffToken}`).send({ items: [] })).status).toBe(400);
+    expect(
+      (
+        await request(app)
+          .post('/sales')
+          .set('Authorization', `Bearer ${staffToken}`)
+          .send({ items: [{ productId: 'bad-uuid', quantity: 1 }] })
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await request(app)
+          .post('/sales')
+          .set('Authorization', `Bearer ${staffToken}`)
+          .send({ items: [{ productId: '00000000-0000-4000-8000-000000000999', quantity: 1 }] })
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await request(app)
+          .post('/sales')
+          .set('Authorization', `Bearer ${staffToken}`)
+          .send({ items: [{ productId: prodAId, quantity: 1 }], totalAmount: 0.01 })
+      ).status
+    ).toBe(400);
   });
 
   it('merges duplicate productIds, rejects client totals, and guards against quantity/total overflow', async () => {
@@ -429,5 +477,61 @@ describe('Sales, concurrency & cancellation integration (real PostgreSQL)', () =
           .set('Authorization', `Bearer ${staffToken}`)
       ).status
     ).toBe(404);
+
+    // Invalid query params on GET /sales
+    expect((await request(app).get('/sales?status=BAD').set('Authorization', `Bearer ${staffToken}`)).status).toBe(400);
+    expect((await request(app).get('/sales?createdById=bad').set('Authorization', `Bearer ${staffToken}`)).status).toBe(400);
+    expect((await request(app).get('/sales?page=0').set('Authorization', `Bearer ${staffToken}`)).status).toBe(400);
+    expect((await request(app).get('/sales?limit=101').set('Authorization', `Bearer ${staffToken}`)).status).toBe(400);
+
+    // Cancel validation (invalid ID, missing ID, blank/overlong reason) + cancel with no body + cancel after intervening adjustment
+    expect(
+      (await request(app).post('/sales/bad-uuid/cancel').set('Authorization', `Bearer ${adminToken}`).send({})).status
+    ).toBe(400);
+    expect(
+      (
+        await request(app)
+          .post('/sales/00000000-0000-4000-8000-000000000999/cancel')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({})
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await request(app)
+          .post(`/sales/${s1.body.sale.id}/cancel`)
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({ reason: '   ' })
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await request(app)
+          .post(`/sales/${s1.body.sale.id}/cancel`)
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({ reason: 'x'.repeat(501) })
+      ).status
+    ).toBe(400);
+
+    // Intervening stock adjustment on prodA before cancelling s1 (prodA was 10 -> s1 sold 1 => 9, s3 sold 1 => 8)
+    await request(app)
+      .post('/inventory/adjustments')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ productId: prodAId, type: 'IN', quantity: 5, reason: 'Intervening restock' }); // 8 -> 13
+
+    // Cancel s1 with no request body => 13 -> 14
+    const noBodyCancel = await request(app)
+      .post(`/sales/${s1.body.sale.id}/cancel`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(noBodyCancel.status).toBe(200);
+
+    const pAAfter = await request(app).get(`/products/${prodAId}`).set('Authorization', `Bearer ${adminToken}`);
+    expect(pAAfter.body.product.currentStock).toBe(14);
+    expect(pAAfter.body.recentMovements[0]).toMatchObject({
+      movementType: 'SALE_CANCEL',
+      quantity: 1,
+      previousStock: 13,
+      resultingStock: 14,
+    });
   });
 });

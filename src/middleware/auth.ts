@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm';
 import type { NextFunction, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
+import { z } from 'zod';
 import { env } from '../config/env';
 import { db } from '../db';
 import { users } from '../db/schema';
@@ -62,7 +63,7 @@ export async function authenticate(req: Request, _res: Response, next: NextFunct
       throw new AppError(401, 'Invalid or expired token', 'UNAUTHORIZED');
     }
 
-    if (!decoded.sub) {
+    if (!decoded.sub || !z.uuid().safeParse(decoded.sub).success) {
       throw new AppError(401, 'Invalid token payload', 'UNAUTHORIZED');
     }
 

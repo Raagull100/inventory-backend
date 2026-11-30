@@ -36,9 +36,9 @@ describe('sales service', () => {
     vi.clearAllMocks();
   });
 
-  it('generateSaleNumber formats SALE-YYYYMMDD-XXXXXXXX', () => {
+  it('generateSaleNumber formats SALE-YYYYMMDD-XXXXXXXXXXXXXXXX', () => {
     const num = generateSaleNumber(new Date('2026-12-01T00:00:00Z'));
-    expect(num).toMatch(/^SALE-20261201-[A-F0-9]{8}$/);
+    expect(num).toMatch(/^SALE-20261201-[A-F0-9]{16}$/);
   });
 
   it('mergeAndSortSaleItems merges duplicates, sorts by productId, and rejects overflow', () => {
@@ -111,7 +111,7 @@ describe('sales service', () => {
       .mockReturnValueOnce({
         values: () => ({
           returning: vi.fn().mockResolvedValueOnce([
-            { id: 's1', saleNumber: 'SALE-20261201-12345678', status: 'COMPLETED', totalAmount: '39.98' },
+            { id: 's1', saleNumber: 'SALE-20261201-1234567890ABCDEF', status: 'COMPLETED', totalAmount: '39.98' },
           ]),
         }),
       })

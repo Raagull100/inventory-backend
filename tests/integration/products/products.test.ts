@@ -1,7 +1,9 @@
 import { eq } from 'drizzle-orm';
+import jwt from 'jsonwebtoken';
 import request from 'supertest';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { app } from '../../../src/app';
+import { env } from '../../../src/config/env';
 import { db } from '../../../src/db';
 import { categories, inventoryMovements, products } from '../../../src/db/schema';
 import { MAX_PG_INT } from '../../../src/modules/products/products.schema';
@@ -44,6 +46,15 @@ describe('Categories & Products integration (real PostgreSQL)', () => {
       .get('/categories')
       .set('Authorization', 'Bearer bad.jwt.token');
     expect(invalidTok.status).toBe(401);
+
+    const expiredTok = jwt.sign(
+      { sub: adminId, email: 'admin@inventory.local', role: 'ADMIN' },
+      env.JWT_SECRET,
+      { expiresIn: -10 }
+    );
+    expect(
+      (await request(app).get('/categories').set('Authorization', `Bearer ${expiredTok}`)).status
+    ).toBe(401);
 
     const staffRes = await request(app)
       .get('/categories')
@@ -562,6 +573,7 @@ describe('Categories & Products integration (real PostgreSQL)', () => {
 
     const statuses = [c1.status, c2.status].sort((a, b) => a - b);
     expect(statuses).toEqual([201, 409]);
+    const winner = c1.status === 201 ? c1 : c2;
     const conflict = c1.status === 409 ? c1 : c2;
     expect(conflict.body.error.code).toBe('DUPLICATE_SKU');
 
@@ -569,5 +581,83 @@ describe('Categories & Products integration (real PostgreSQL)', () => {
       .get('/products?q=race-sku-1')
       .set('Authorization', `Bearer ${staffToken}`);
     expect(searchRace.body.items).toHaveLength(1);
+    expect(searchRace.body.items[0].id).toBe(winner.body.product.id);
+    expect(searchRace.body.items[0].sku).toBe(winner.body.product.sku);
+  });
+
+  it('covers lowStockOnly equal boundary, zero/max price creation, and status reactivation/validation', async () => {
+    // Zero price & max numeric(12,2) price creation
+    const zeroPrice = await request(app)
+      .post('/products')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: 'Freebie', sku: 'PRICE-0', categoryId: electronicsId, sellingPrice: 0, minimumStock: 5 });
+    expect(zeroPrice.status).toBe(201);
+
+    const maxPrice = await request(app)
+      .post('/products')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        name: 'Luxury',
+        sku: 'PRICE-MAX',
+        categoryId: electronicsId,
+        sellingPrice: 9_999_999_999.99,
+        minimumStock: 5,
+      });
+    expect(maxPrice.status).toBe(201);
+
+    // Equal boundary: currentStock === minimumStock (5 === 5) => lowStockOnly=true includes it
+    await request(app)
+      .post('/inventory/adjustments')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ productId: zeroPrice.body.product.id, type: 'IN', quantity: 5, reason: 'Exact min' });
+
+    // Above boundary: currentStock > minimumStock (6 > 5) => excluded
+    await request(app)
+      .post('/inventory/adjustments')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ productId: maxPrice.body.product.id, type: 'IN', quantity: 6, reason: 'Above min' });
+
+    const lowEqualRes = await request(app)
+      .get('/products?lowStockOnly=true')
+      .set('Authorization', `Bearer ${staffToken}`);
+    expect(lowEqualRes.body.items).toHaveLength(1);
+    expect(lowEqualRes.body.items[0].id).toBe(zeroPrice.body.product.id);
+    expect(lowEqualRes.body.items[0].isLowStock).toBe(true);
+
+    // PATCH /products/:id/status validation, unknown ID, deactivation & reactivation
+    const pid = zeroPrice.body.product.id;
+    expect(
+      (await request(app).patch(`/products/${pid}/status`).set('Authorization', `Bearer ${adminToken}`).send({})).status
+    ).toBe(400);
+    expect(
+      (
+        await request(app)
+          .patch(`/products/${pid}/status`)
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({ isActive: false, extra: 1 })
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await request(app)
+          .patch('/products/00000000-0000-4000-8000-000000000999/status')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({ isActive: false })
+      ).status
+    ).toBe(404);
+
+    const deactivated = await request(app)
+      .patch(`/products/${pid}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ isActive: false });
+    expect(deactivated.status).toBe(200);
+    expect(deactivated.body.product.isActive).toBe(false);
+
+    const reactivated = await request(app)
+      .patch(`/products/${pid}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ isActive: true });
+    expect(reactivated.status).toBe(200);
+    expect(reactivated.body.product.isActive).toBe(true);
   });
 });

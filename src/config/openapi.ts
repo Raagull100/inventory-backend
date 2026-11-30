@@ -151,7 +151,7 @@ export const openApiSpec = {
         type: 'object',
         properties: {
           id: { type: 'string', format: 'uuid' },
-          saleNumber: { type: 'string', example: 'SALE-20261201-A1B2C3D4' },
+          saleNumber: { type: 'string', example: 'SALE-20261201-A1B2C3D4E5F60718' },
           status: { type: 'string', enum: ['COMPLETED', 'CANCELLED'] },
           totalAmount: { type: 'string', example: '59.98' },
           createdById: { type: 'string', format: 'uuid' },

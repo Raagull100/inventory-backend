@@ -55,13 +55,14 @@ describe('auth middleware', () => {
 
   describe('authenticate', () => {
     it('attaches DB user (including updated role) when token is valid', async () => {
+      const validUserId = '11111111-1111-4111-8111-111111111111';
       const token = jwt.sign(
-        { sub: 'user-1', email: 'staff@inventory.local', role: 'STAFF' },
+        { sub: validUserId, email: 'staff@inventory.local', role: 'STAFF' },
         'test-jwt-secret-at-least-32-chars-long',
         { expiresIn: '1h' }
       );
       mockLimit.mockResolvedValueOnce([
-        { id: 'user-1', name: 'Promoted User', email: 'staff@inventory.local', role: 'ADMIN' },
+        { id: validUserId, name: 'Promoted User', email: 'staff@inventory.local', role: 'ADMIN' },
       ]);
 
       const req = { headers: { authorization: `Bearer ${token}` } } as Request;
@@ -70,12 +71,27 @@ describe('auth middleware', () => {
       await authenticate(req, res, next);
 
       expect(req.user).toEqual({
-        id: 'user-1',
+        id: validUserId,
         name: 'Promoted User',
         email: 'staff@inventory.local',
         role: 'ADMIN',
       });
       expect(next).toHaveBeenCalledWith();
+    });
+
+    it('forwards 401 AppError when token sub is not a valid UUID', async () => {
+      const token = jwt.sign(
+        { sub: 'not-a-uuid', email: 'a@b.com', role: 'STAFF' },
+        'test-jwt-secret-at-least-32-chars-long'
+      );
+      const req = { headers: { authorization: `Bearer ${token}` } } as Request;
+      const next = vi.fn() as NextFunction;
+
+      await authenticate(req, res, next);
+
+      const err = (next as ReturnType<typeof vi.fn>).mock.calls[0][0];
+      expect(err).toBeInstanceOf(AppError);
+      expect(err.statusCode).toBe(401);
     });
 
     it('forwards 401 AppError for invalid/expired token', async () => {
@@ -102,7 +118,10 @@ describe('auth middleware', () => {
     });
 
     it('forwards 401 AppError if user no longer exists in DB', async () => {
-      const token = jwt.sign({ sub: 'deleted-id', email: 'x@y.com', role: 'STAFF' }, 'test-jwt-secret-at-least-32-chars-long');
+      const token = jwt.sign(
+        { sub: '11111111-1111-4111-8111-111111111999', email: 'x@y.com', role: 'STAFF' },
+        'test-jwt-secret-at-least-32-chars-long'
+      );
       mockLimit.mockResolvedValueOnce([]);
 
       const req = { headers: { authorization: `Bearer ${token}` } } as Request;
