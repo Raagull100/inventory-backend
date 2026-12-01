@@ -141,7 +141,7 @@ export async function getProductById(id: string) {
     .from(inventoryMovements)
     .leftJoin(users, eq(inventoryMovements.userId, users.id))
     .where(eq(inventoryMovements.productId, id))
-    .orderBy(desc(inventoryMovements.createdAt), desc(inventoryMovements.sequence))
+    .orderBy(desc(inventoryMovements.sequence))
     .limit(10);
 
   return {

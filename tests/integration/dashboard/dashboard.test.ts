@@ -218,7 +218,7 @@ describe('Dashboard summary integration (real PostgreSQL)', () => {
       expect(prevTime).toBeGreaterThanOrEqual(currTime);
     }
 
-    // Explicitly exercise id DESC tie-breaker with identical timestamps and a valid 10 -> 11 -> 12 ledger chain
+    // Explicitly exercise sequence DESC ordering when timestamps are identical, with a valid 10 -> 11 -> 12 ledger chain
     const sharedTs = new Date('2030-01-01T00:00:00.000Z');
     const lowId = '00000000-0000-4000-8000-000000000001';
     const highId = '00000000-0000-4000-8000-000000000002';
