@@ -61,11 +61,6 @@ jobs:
       - name: TypeScript build
         run: npm run build
 
-      - name: Apply Drizzle migrations to test database
-        env:
-          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/inventory_test_db
-        run: npm run db:migrate
-
       - name: Run unit tests
         run: npm run test:unit
 
@@ -82,7 +77,6 @@ jobs:
           {
             echo "### Backend CI Summary"
             echo "- **Build (\`tsc\`)**: passed"
-            echo "- **Migrations (\`drizzle-kit migrate\`)**: applied to \`inventory_test_db\`"
-            echo "- **Unit & Integration Suites**: \`npm run test:unit\` & \`npm run test:integration\`"
+            echo "- **Unit & Integration Suites**: \`npm run test:unit\` & \`npm run test:integration\` (migrations applied by test harness)"
             echo "- **Trigger**: \`${{ github.event_name }}\` (\`${{ github.ref_name }}\`)"
           } >> "$GITHUB_STEP_SUMMARY"
