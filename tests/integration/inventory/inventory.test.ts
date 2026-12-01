@@ -5,6 +5,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { app } from '../../../src/app';
 import { env } from '../../../src/config/env';
 import { db } from '../../../src/db';
+import { inventoryMovements } from '../../../src/db/schema';
 import { MAX_PG_INT } from '../../../src/modules/inventory/inventory.schema';
 import { closeTestDb, resetAndSeedAuthUsers, seedTestCategories } from '../../helpers/testDb';
 
@@ -580,5 +581,23 @@ describe('Inventory adjustments & movement ledger integration (real PostgreSQL)'
       .set('Authorization', `Bearer ${staffToken}`);
     expect(afterRollback.body.product.currentStock).toBe(5);
     expect(afterRollback.body.recentMovements).toHaveLength(1);
+
+    // Direct DB insert violating chk_movements_stock_arithmetic is rejected by PostgreSQL (23514)
+    await expect(
+      db.insert(inventoryMovements).values({
+        productId,
+        movementType: 'ADJUSTMENT_IN',
+        quantity: 5,
+        previousStock: 0,
+        resultingStock: 99,
+        reason: 'Invalid arithmetic bypass',
+        userId: adminId,
+      })
+    ).rejects.toMatchObject({
+      cause: expect.objectContaining({
+        code: '23514',
+        constraint: 'chk_movements_stock_arithmetic',
+      }),
+    });
   });
 });

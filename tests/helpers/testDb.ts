@@ -105,6 +105,18 @@ async function assertConnectedToTestDatabase(): Promise<void> {
 export async function ensureTestMigrations(): Promise<void> {
   await assertConnectedToTestDatabase();
   if (migrationsApplied) return;
+
+  // Clean any leftover rows from older test runs before applying new schema constraints
+  const existingTablesRes = await db.execute(
+    sql`SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename IN ('sale_items', 'sales', 'inventory_movements', 'products', 'categories', 'users')`
+  );
+  const existingTables = existingTablesRes.rows.map((r) => (r as { tablename: string }).tablename);
+  if (existingTables.length > 0) {
+    await db.execute(
+      sql.raw(`TRUNCATE TABLE ${existingTables.map((t) => `"${t}"`).join(', ')} RESTART IDENTITY CASCADE`)
+    );
+  }
+
   await migrate(db, {
     migrationsFolder: path.resolve(__dirname, '../../drizzle'),
   });
