@@ -63,7 +63,18 @@ export async function adjustStock(input: AdjustStockInput, userId: string) {
         referenceId: null,
         userId,
       })
-      .returning();
+      .returning({
+        id: inventoryMovements.id,
+        productId: inventoryMovements.productId,
+        movementType: inventoryMovements.movementType,
+        quantity: inventoryMovements.quantity,
+        previousStock: inventoryMovements.previousStock,
+        resultingStock: inventoryMovements.resultingStock,
+        reason: inventoryMovements.reason,
+        referenceId: inventoryMovements.referenceId,
+        userId: inventoryMovements.userId,
+        createdAt: inventoryMovements.createdAt,
+      });
 
     return {
       movement,

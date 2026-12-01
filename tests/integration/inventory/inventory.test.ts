@@ -117,6 +117,7 @@ describe('Inventory adjustments & movement ledger integration (real PostgreSQL)'
       reason: 'Damaged in storage',
       userId: staffId,
     });
+    expect(outRes.body.movement).not.toHaveProperty('sequence');
   });
 
   it('POST /inventory/adjustments prevents stock from becoming negative (409) and leaves ledger unchanged', async () => {
