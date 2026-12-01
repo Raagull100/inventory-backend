@@ -36,6 +36,13 @@
       "when": 1796069133517,
       "tag": "0004_damp_lyja",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796085982585,
+      "tag": "0005_loose_nighthawk",
+      "breakpoints": true
     }
   ]
 }

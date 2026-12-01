@@ -405,6 +405,28 @@ describe('Categories & Products integration (real PostgreSQL)', () => {
       ...page3.body.items.map((p: { id: string }) => p.id),
     ];
     expect(new Set(allIds).size).toBe(5);
+
+    // Out-of-range page returns empty items with accurate pagination metadata
+    const outOfRange = await request(app)
+      .get('/products?page=99&limit=2')
+      .set('Authorization', `Bearer ${staffToken}`);
+    expect(outOfRange.status).toBe(200);
+    expect(outOfRange.body.items).toEqual([]);
+    expect(outOfRange.body.pagination).toEqual({ page: 99, limit: 2, total: 5, totalPages: 3 });
+
+    // Clearing optional description with null on PUT /products/:id
+    const withDesc = await request(app)
+      .post('/products')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: 'Desc Item', sku: 'DESC-1', description: 'Initial', categoryId: electronicsId, sellingPrice: 10 });
+    expect(withDesc.body.product.description).toBe('Initial');
+
+    const clearedDesc = await request(app)
+      .put(`/products/${withDesc.body.product.id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ description: null });
+    expect(clearedDesc.status).toBe(200);
+    expect(clearedDesc.body.product.description).toBeNull();
   });
 
   it('rejects invalid query parameters and nonexistent/invalid product or category IDs', async () => {

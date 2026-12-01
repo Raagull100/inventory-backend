@@ -8,6 +8,22 @@ import { db } from '../../../src/db';
 import { MAX_PG_INT } from '../../../src/modules/inventory/inventory.schema';
 import { closeTestDb, resetAndSeedAuthUsers, seedTestCategories } from '../../helpers/testDb';
 
+function assertStockChain(
+  movements: Array<{ previousStock: number; resultingStock: number }>,
+  startStock: number,
+  expectedEndStock: number
+) {
+  let cursor = startStock;
+  const remaining = [...movements];
+  while (remaining.length > 0) {
+    const idx = remaining.findIndex((m) => m.previousStock === cursor);
+    expect(idx).toBeGreaterThanOrEqual(0);
+    cursor = remaining[idx].resultingStock;
+    remaining.splice(idx, 1);
+  }
+  expect(cursor).toBe(expectedEndStock);
+}
+
 describe('Inventory adjustments & movement ledger integration (real PostgreSQL)', () => {
   let adminToken: string;
   let staffToken: string;
@@ -408,11 +424,34 @@ describe('Inventory adjustments & movement ledger integration (real PostgreSQL)'
       .set('Authorization', `Bearer ${staffToken}`);
     expect(movementsRes.body.items).toHaveLength(2);
 
-    // Verify the two movements form a continuous stock chain (0 -> X -> 15)
-    const chronological = [...movementsRes.body.items].reverse();
-    expect(chronological[0].previousStock).toBe(0);
-    expect(chronological[1].previousStock).toBe(chronological[0].resultingStock);
-    expect(chronological[1].resultingStock).toBe(15);
+    // Verify the two movements form a continuous stock chain (0 -> X -> 15) independent of list order
+    assertStockChain(movementsRes.body.items, 0, 15);
+
+    // Mixed concurrent IN (+6) and OUT (-4) on secondProductId starting at 5 => final 7 with continuous chain
+    await request(app)
+      .post('/inventory/adjustments')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ productId: secondProductId, type: 'IN', quantity: 5, reason: 'Start 5' });
+
+    const [mixIn, mixOut] = await Promise.all([
+      request(app)
+        .post('/inventory/adjustments')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ productId: secondProductId, type: 'IN', quantity: 6, reason: 'Mixed IN' }),
+      request(app)
+        .post('/inventory/adjustments')
+        .set('Authorization', `Bearer ${staffToken}`)
+        .send({ productId: secondProductId, type: 'OUT', quantity: 4, reason: 'Mixed OUT' }),
+    ]);
+
+    expect(mixIn.status).toBe(201);
+    expect(mixOut.status).toBe(201);
+
+    const mixedMovements = await request(app)
+      .get(`/inventory/movements?productId=${secondProductId}`)
+      .set('Authorization', `Bearer ${staffToken}`);
+    expect(mixedMovements.body.items).toHaveLength(3);
+    assertStockChain(mixedMovements.body.items, 0, 7);
   });
 
   it('rejects tampered tokens, extra fields, >500-char reasons, and allows adjustments on inactive products', async () => {

@@ -469,6 +469,27 @@ describe('Sales, concurrency & cancellation integration (real PostgreSQL)', () =
     ];
     expect(new Set(allSaleIds).size).toBe(3);
 
+    // Combined status + createdById filter, empty filter, and out-of-range page
+    const combined = await request(app)
+      .get(`/sales?status=COMPLETED&createdById=${staffId}`)
+      .set('Authorization', `Bearer ${staffToken}`);
+    expect(combined.status).toBe(200);
+    expect(combined.body.items).toHaveLength(2);
+
+    const noMatch = await request(app)
+      .get(`/sales?status=CANCELLED&createdById=${staffId}`)
+      .set('Authorization', `Bearer ${staffToken}`);
+    expect(noMatch.status).toBe(200);
+    expect(noMatch.body.items).toEqual([]);
+    expect(noMatch.body.pagination.total).toBe(0);
+
+    const outOfRange = await request(app)
+      .get('/sales?page=99&limit=2')
+      .set('Authorization', `Bearer ${staffToken}`);
+    expect(outOfRange.status).toBe(200);
+    expect(outOfRange.body.items).toEqual([]);
+    expect(outOfRange.body.pagination).toEqual({ page: 99, limit: 2, total: 3, totalPages: 2 });
+
     expect((await request(app).get('/sales/bad-uuid').set('Authorization', `Bearer ${staffToken}`)).status).toBe(400);
     expect(
       (
@@ -533,5 +554,72 @@ describe('Sales, concurrency & cancellation integration (real PostgreSQL)', () =
       previousStock: 13,
       resultingStock: 14,
     });
+  });
+
+  it('rolls back cancellation on ledger failure and rejects cancellation stock overflow atomically', async () => {
+    const saleRes = await request(app)
+      .post('/sales')
+      .set('Authorization', `Bearer ${staffToken}`)
+      .send({ items: [{ productId: prodAId, quantity: 2 }] }); // prodA: 10 -> 8
+    const saleId = saleRes.body.sale.id;
+
+    // 1. Force SALE_CANCEL ledger insert failure -> sale stays COMPLETED, stock stays 8, no SALE_CANCEL row
+    await db.execute(sql`
+      CREATE OR REPLACE FUNCTION fail_cancel_movement_insert() RETURNS trigger AS $$
+      BEGIN
+        IF NEW.movement_type = 'SALE_CANCEL' THEN
+          RAISE EXCEPTION 'Simulated SALE_CANCEL insert failure';
+        END IF;
+        RETURN NEW;
+      END;
+      $$ LANGUAGE plpgsql;
+    `);
+    await db.execute(sql`
+      CREATE TRIGGER trg_fail_cancel_movement_insert
+      BEFORE INSERT ON inventory_movements
+      FOR EACH ROW EXECUTE FUNCTION fail_cancel_movement_insert();
+    `);
+
+    try {
+      const failCancel = await request(app)
+        .post(`/sales/${saleId}/cancel`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ reason: 'Should rollback' });
+      expect(failCancel.status).toBe(500);
+    } finally {
+      await db.execute(sql`DROP TRIGGER IF EXISTS trg_fail_cancel_movement_insert ON inventory_movements`);
+      await db.execute(sql`DROP FUNCTION IF EXISTS fail_cancel_movement_insert`);
+    }
+
+    const [saleAfterFail, prodAfterFail, cancelMovsAfterFail] = await Promise.all([
+      request(app).get(`/sales/${saleId}`).set('Authorization', `Bearer ${adminToken}`),
+      request(app).get(`/products/${prodAId}`).set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/inventory/movements?movementType=SALE_CANCEL').set('Authorization', `Bearer ${adminToken}`),
+    ]);
+    expect(saleAfterFail.body.sale.status).toBe('COMPLETED');
+    expect(prodAfterFail.body.product.currentStock).toBe(8);
+    expect(cancelMovsAfterFail.body.items).toEqual([]);
+
+    // 2. Adjust prodA up to MAX_PG_INT, then cancel -> 400 STOCK_OVERFLOW, sale stays COMPLETED, stock stays MAX_PG_INT
+    await request(app)
+      .post('/inventory/adjustments')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ productId: prodAId, type: 'IN', quantity: MAX_PG_INT - 8, reason: 'Fill to MAX_PG_INT' });
+
+    const overflowCancel = await request(app)
+      .post(`/sales/${saleId}/cancel`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ reason: 'Overflow cancel' });
+    expect(overflowCancel.status).toBe(400);
+    expect(overflowCancel.body.error.code).toBe('STOCK_OVERFLOW');
+
+    const [saleAfterOverflow, prodAfterOverflow, cancelMovsAfterOverflow] = await Promise.all([
+      request(app).get(`/sales/${saleId}`).set('Authorization', `Bearer ${adminToken}`),
+      request(app).get(`/products/${prodAId}`).set('Authorization', `Bearer ${adminToken}`),
+      request(app).get('/inventory/movements?movementType=SALE_CANCEL').set('Authorization', `Bearer ${adminToken}`),
+    ]);
+    expect(saleAfterOverflow.body.sale.status).toBe('COMPLETED');
+    expect(prodAfterOverflow.body.product.currentStock).toBe(MAX_PG_INT);
+    expect(cancelMovsAfterOverflow.body.items).toEqual([]);
   });
 });

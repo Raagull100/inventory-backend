@@ -75,11 +75,23 @@ describe('Auth integration (real PostgreSQL)', () => {
     expect(res.body.error.code).toBe('VALIDATION_ERROR');
   });
 
-  it('POST /auth/login rejects missing fields with 400', async () => {
+  it('POST /auth/login rejects missing fields, unknown fields (400), and malformed JSON (400 INVALID_JSON)', async () => {
     const res = await request(app).post('/auth/login').send({});
-
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe('VALIDATION_ERROR');
+
+    const unknownFieldRes = await request(app)
+      .post('/auth/login')
+      .send({ email: 'admin@inventory.local', password: 'Admin@123', role: 'ADMIN' });
+    expect(unknownFieldRes.status).toBe(400);
+    expect(unknownFieldRes.body.error.code).toBe('VALIDATION_ERROR');
+
+    const malformedJsonRes = await request(app)
+      .post('/auth/login')
+      .set('Content-Type', 'application/json')
+      .send('{"email": "admin@inventory.local"');
+    expect(malformedJsonRes.status).toBe(400);
+    expect(malformedJsonRes.body.error.code).toBe('INVALID_JSON');
   });
 
   it('GET /auth/me rejects valid JWT for a missing/deleted user with 401', async () => {

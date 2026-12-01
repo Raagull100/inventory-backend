@@ -94,6 +94,10 @@ export const inventoryMovements = pgTable(
     check('chk_movements_quantity_pos', sql`${table.quantity} > 0`),
     check('chk_movements_previous_stock_non_neg', sql`${table.previousStock} >= 0`),
     check('chk_movements_resulting_stock_non_neg', sql`${table.resultingStock} >= 0`),
+    check(
+      'chk_movements_stock_arithmetic',
+      sql`((${table.movementType} IN ('ADJUSTMENT_IN', 'SALE_CANCEL') AND ${table.resultingStock} = ${table.previousStock} + ${table.quantity}) OR (${table.movementType} IN ('ADJUSTMENT_OUT', 'SALE') AND ${table.resultingStock} = ${table.previousStock} - ${table.quantity}))`
+    ),
   ]
 );
 

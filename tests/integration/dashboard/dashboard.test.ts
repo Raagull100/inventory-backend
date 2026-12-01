@@ -287,4 +287,41 @@ describe('Dashboard summary integration (real PostgreSQL)', () => {
     expect(res.body.products.estimatedRetailValue).toBe('3000000000000000.00');
     expect(res.body.categoryBreakdown[0].totalStock).toBe('3000000000');
   });
+
+  it('truncates lowStockProducts and recentMovements to default (10) and explicit query limits while reporting full lowStockCount', async () => {
+    for (let i = 1; i <= 12; i += 1) {
+      const p = await request(app)
+        .post('/products')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          name: `Low Item ${String(i).padStart(2, '0')}`,
+          sku: `LOW-${i}`,
+          categoryId: electronicsId,
+          sellingPrice: 10,
+          minimumStock: 10,
+        });
+      await request(app)
+        .post('/inventory/adjustments')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ productId: p.body.product.id, type: 'IN', quantity: 1, reason: `Seed low ${i}` });
+    }
+
+    // Default limits (10) when 12 matching items exist
+    const defaultRes = await request(app)
+      .get('/dashboard/summary')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(defaultRes.status).toBe(200);
+    expect(defaultRes.body.products.lowStockCount).toBe(12);
+    expect(defaultRes.body.lowStockProducts).toHaveLength(10);
+    expect(defaultRes.body.recentMovements).toHaveLength(10);
+
+    // Explicit limits (3 and 4) while lowStockCount still reports full 12
+    const limitedRes = await request(app)
+      .get('/dashboard/summary?lowStockLimit=3&recentMovementsLimit=4')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(limitedRes.status).toBe(200);
+    expect(limitedRes.body.products.lowStockCount).toBe(12);
+    expect(limitedRes.body.lowStockProducts).toHaveLength(3);
+    expect(limitedRes.body.recentMovements).toHaveLength(4);
+  });
 });
