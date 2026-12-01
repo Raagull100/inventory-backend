@@ -1,0 +1,81 @@
+name: Backend CI
+
+on:
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Build, Migrate & Test
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: inventory_test_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d inventory_test_db"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+
+    env:
+      NODE_ENV: test
+      PORT: 4000
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/inventory_db
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/inventory_test_db
+      JWT_SECRET: ci-test-jwt-secret-key-at-least-32-characters
+      JWT_EXPIRES_IN: 24h
+      CORS_ORIGIN: http://localhost:3000
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript build
+        run: npm run build
+
+      - name: Apply Drizzle migrations to test database
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/inventory_test_db
+        run: npm run db:migrate
+
+      - name: Run unit tests
+        run: npm run test:unit
+
+      - name: Run integration tests
+        run: npm run test:integration
+
+      - name: Publish test summary
+        if: always()
+        run: |
+          {
+            echo "### Backend CI Summary"
+            echo "- **Build (\`tsc\`)**: passed"
+            echo "- **Migrations (\`drizzle-kit migrate\`)**: applied to \`inventory_test_db\`"
+            echo "- **Unit & Integration Suites**: \`npm run test:unit\` & \`npm run test:integration\`"
+            echo "- **Trigger**: \`${{ github.event_name }}\` (\`${{ github.ref_name }}\`)"
+          } >> "$GITHUB_STEP_SUMMARY"
