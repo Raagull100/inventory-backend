@@ -7,30 +7,13 @@ import { db, pool } from '../../src/db';
 import { categories, users } from '../../src/db/schema';
 
 let migrationsApplied = false;
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', 'postgres']);
 
-async function assertConnectedToTestDatabase(): Promise<void> {
-  const expectedUrl = process.env.TEST_DATABASE_URL;
-  if (!expectedUrl) {
-    throw new Error('TEST_DATABASE_URL is not set');
-  }
-  const parsedUrl = new URL(expectedUrl);
-  const expectedDbName = parsedUrl.pathname.replace(/^\//, '');
-  const expectedPort = parsedUrl.port || '5432';
-  const expectedHost = parsedUrl.hostname;
-
-  if (!expectedDbName.toLowerCase().includes('test')) {
-    throw new Error(
-      `Refusing destructive reset: TEST_DATABASE_URL database name "${expectedDbName}" must contain "test"`
-    );
-  }
-
-  const localHosts = new Set(['localhost', '127.0.0.1', '::1', 'postgres']);
-  if (!localHosts.has(expectedHost) && process.env.ALLOW_REMOTE_TEST_DB !== 'true') {
-    throw new Error(
-      `Refusing destructive reset: host "${expectedHost}" is not a local test host`
-    );
-  }
-
+async function assertServerTarget(
+  expectedDbName: string,
+  expectedPort: string,
+  expectedHost: string
+): Promise<void> {
   const dbResult = await db.execute(
     sql`SELECT current_database() AS db_name, current_setting('port') AS db_port, host(inet_server_addr()) AS server_addr`
   );
@@ -44,24 +27,22 @@ async function assertConnectedToTestDatabase(): Promise<void> {
     );
   }
 
-  const loopbackAddrs = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
-  if (localHosts.has(expectedHost)) {
-    if (row.server_addr !== null && row.server_addr !== undefined && !loopbackAddrs.has(row.server_addr)) {
-      throw new Error(
-        `Refusing destructive reset: connected server address "${row.server_addr}" is not local loopback for host "${expectedHost}"`
-      );
-    }
-  } else {
-    const resolved = await dns.lookup(expectedHost, { all: true });
-    const allowedAddrs = new Set(resolved.map((r) => r.address));
-    if (!row.server_addr || !allowedAddrs.has(row.server_addr)) {
-      throw new Error(
-        `Refusing destructive reset: connected server address "${row.server_addr}" does not match expected host "${expectedHost}"`
-      );
-    }
+  if (LOCAL_HOSTS.has(expectedHost) && (row.server_addr === null || row.server_addr === undefined)) {
+    return;
   }
 
-  // Require an explicit test-only marker (or an empty database on first initialization)
+  const resolved = await dns.lookup(expectedHost, { all: true });
+  const allowedAddrs = new Set(resolved.map((r) => r.address));
+  const normalizedAddr = row.server_addr?.replace(/^::ffff:/, '') ?? '';
+
+  if (!row.server_addr || (!allowedAddrs.has(row.server_addr) && !allowedAddrs.has(normalizedAddr))) {
+    throw new Error(
+      `Refusing destructive reset: connected server address "${row.server_addr}" does not match expected host "${expectedHost}"`
+    );
+  }
+}
+
+async function assertTestDbMarker(expectedDbName: string): Promise<void> {
   const markerTableRes = await db.execute(
     sql`SELECT to_regclass('public._test_db_marker') AS marker_table`
   );
@@ -69,27 +50,7 @@ async function assertConnectedToTestDatabase(): Promise<void> {
     (markerTableRes.rows[0] as { marker_table?: string | null } | undefined)?.marker_table
   );
 
-  if (!hasMarkerTable) {
-    const existingTablesRes = await db.execute(
-      sql`SELECT count(*)::int AS cnt FROM information_schema.tables WHERE table_schema = 'public'`
-    );
-    const tableCount = Number(
-      (existingTablesRes.rows[0] as { cnt?: number } | undefined)?.cnt ?? 0
-    );
-
-    if (tableCount > 0) {
-      throw new Error(
-        `Refusing destructive reset: database "${expectedDbName}" has existing tables without "_test_db_marker".`
-      );
-    }
-
-    await db.execute(
-      sql`CREATE TABLE IF NOT EXISTS _test_db_marker (marker TEXT PRIMARY KEY, created_at TIMESTAMPTZ NOT NULL DEFAULT now())`
-    );
-    await db.execute(
-      sql`INSERT INTO _test_db_marker (marker) VALUES ('disposable-test-db') ON CONFLICT DO NOTHING`
-    );
-  } else {
+  if (hasMarkerTable) {
     const markerValueRes = await db.execute(
       sql`SELECT marker FROM _test_db_marker WHERE marker = 'disposable-test-db' LIMIT 1`
     );
@@ -99,7 +60,53 @@ async function assertConnectedToTestDatabase(): Promise<void> {
         `Refusing destructive reset: "_test_db_marker" in "${expectedDbName}" does not contain "disposable-test-db".`
       );
     }
+    return;
   }
+
+  const existingTablesRes = await db.execute(
+    sql`SELECT count(*)::int AS cnt FROM information_schema.tables WHERE table_schema = 'public'`
+  );
+  const tableCount = Number((existingTablesRes.rows[0] as { cnt?: number } | undefined)?.cnt ?? 0);
+
+  if (tableCount > 0) {
+    throw new Error(
+      `Refusing destructive reset: database "${expectedDbName}" has existing tables without "_test_db_marker".`
+    );
+  }
+
+  await db.execute(
+    sql`CREATE TABLE IF NOT EXISTS _test_db_marker (marker TEXT PRIMARY KEY, created_at TIMESTAMPTZ NOT NULL DEFAULT now())`
+  );
+  await db.execute(
+    sql`INSERT INTO _test_db_marker (marker) VALUES ('disposable-test-db') ON CONFLICT DO NOTHING`
+  );
+}
+
+async function assertConnectedToTestDatabase(): Promise<void> {
+  const expectedUrl = process.env.TEST_DATABASE_URL;
+  if (!expectedUrl) {
+    throw new Error('TEST_DATABASE_URL is not set');
+  }
+
+  const parsedUrl = new URL(expectedUrl);
+  const expectedDbName = parsedUrl.pathname.replace(/^\//, '');
+  const expectedPort = parsedUrl.port || '5432';
+  const expectedHost = parsedUrl.hostname;
+
+  if (!expectedDbName.toLowerCase().includes('test')) {
+    throw new Error(
+      `Refusing destructive reset: TEST_DATABASE_URL database name "${expectedDbName}" must contain "test"`
+    );
+  }
+
+  if (!LOCAL_HOSTS.has(expectedHost) && process.env.ALLOW_REMOTE_TEST_DB !== 'true') {
+    throw new Error(
+      `Refusing destructive reset: host "${expectedHost}" is not a local test host`
+    );
+  }
+
+  await assertServerTarget(expectedDbName, expectedPort, expectedHost);
+  await assertTestDbMarker(expectedDbName);
 }
 
 export async function ensureTestMigrations(): Promise<void> {
@@ -112,9 +119,8 @@ export async function ensureTestMigrations(): Promise<void> {
   );
   const existingTables = existingTablesRes.rows.map((r) => (r as { tablename: string }).tablename);
   if (existingTables.length > 0) {
-    await db.execute(
-      sql.raw(`TRUNCATE TABLE ${existingTables.map((t) => `"${t}"`).join(', ')} RESTART IDENTITY CASCADE`)
-    );
+    const quotedTables = existingTables.map((t) => '"' + t + '"').join(', ');
+    await db.execute(sql.raw(`TRUNCATE TABLE ${quotedTables} RESTART IDENTITY CASCADE`));
   }
 
   await migrate(db, {

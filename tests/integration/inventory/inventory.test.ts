@@ -9,22 +9,6 @@ import { inventoryMovements } from '../../../src/db/schema';
 import { MAX_PG_INT } from '../../../src/modules/inventory/inventory.schema';
 import { closeTestDb, resetAndSeedAuthUsers, seedTestCategories } from '../../helpers/testDb';
 
-function assertStockChain(
-  movements: Array<{ previousStock: number; resultingStock: number }>,
-  startStock: number,
-  expectedEndStock: number
-) {
-  let cursor = startStock;
-  const remaining = [...movements];
-  while (remaining.length > 0) {
-    const idx = remaining.findIndex((m) => m.previousStock === cursor);
-    expect(idx).toBeGreaterThanOrEqual(0);
-    cursor = remaining[idx].resultingStock;
-    remaining.splice(idx, 1);
-  }
-  expect(cursor).toBe(expectedEndStock);
-}
-
 describe('Inventory adjustments & movement ledger integration (real PostgreSQL)', () => {
   let adminToken: string;
   let staffToken: string;
@@ -425,10 +409,16 @@ describe('Inventory adjustments & movement ledger integration (real PostgreSQL)'
       .set('Authorization', `Bearer ${staffToken}`);
     expect(movementsRes.body.items).toHaveLength(2);
 
-    // Verify the two movements form a continuous stock chain (0 -> X -> 15) independent of list order
-    assertStockChain(movementsRes.body.items, 0, 15);
+    // Verify the two movements form a continuous causal stock chain (0 -> X -> 15) in displayed order
+    const chronological = [...movementsRes.body.items].reverse() as Array<{
+      previousStock: number;
+      resultingStock: number;
+    }>;
+    expect(chronological[0].previousStock).toBe(0);
+    expect(chronological[1].previousStock).toBe(chronological[0].resultingStock);
+    expect(chronological[1].resultingStock).toBe(15);
 
-    // Mixed concurrent IN (+6) and OUT (-4) on secondProductId starting at 5 => final 7 with continuous chain
+    // Mixed concurrent IN (+6) and OUT (-4) on secondProductId starting at 5 => final 7 with causal chain
     await request(app)
       .post('/inventory/adjustments')
       .set('Authorization', `Bearer ${adminToken}`)
@@ -452,7 +442,14 @@ describe('Inventory adjustments & movement ledger integration (real PostgreSQL)'
       .get(`/inventory/movements?productId=${secondProductId}`)
       .set('Authorization', `Bearer ${staffToken}`);
     expect(mixedMovements.body.items).toHaveLength(3);
-    assertStockChain(mixedMovements.body.items, 0, 7);
+    const mixedChrono = [...mixedMovements.body.items].reverse() as Array<{
+      previousStock: number;
+      resultingStock: number;
+    }>;
+    expect(mixedChrono[0].previousStock).toBe(0);
+    expect(mixedChrono[1].previousStock).toBe(mixedChrono[0].resultingStock);
+    expect(mixedChrono[2].previousStock).toBe(mixedChrono[1].resultingStock);
+    expect(mixedChrono[2].resultingStock).toBe(7);
   });
 
   it('rejects tampered tokens, extra fields, >500-char reasons, and allows adjustments on inactive products', async () => {

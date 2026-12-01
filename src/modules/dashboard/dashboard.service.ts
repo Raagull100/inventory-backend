@@ -74,7 +74,7 @@ export async function getDashboardSummary(query: DashboardQueryInput) {
         .from(inventoryMovements)
         .leftJoin(products, eq(inventoryMovements.productId, products.id))
         .leftJoin(users, eq(inventoryMovements.userId, users.id))
-        .orderBy(desc(inventoryMovements.createdAt), desc(inventoryMovements.id))
+        .orderBy(desc(inventoryMovements.createdAt), desc(inventoryMovements.sequence))
         .limit(query.recentMovementsLimit);
 
       const productStats = productStatsRows[0] ?? {

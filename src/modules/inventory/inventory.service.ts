@@ -117,7 +117,7 @@ export async function listMovements(query: MovementQueryInput) {
       .leftJoin(products, eq(inventoryMovements.productId, products.id))
       .leftJoin(users, eq(inventoryMovements.userId, users.id))
       .where(whereClause)
-      .orderBy(desc(inventoryMovements.createdAt), desc(inventoryMovements.id))
+      .orderBy(desc(inventoryMovements.sequence))
       .limit(query.limit)
       .offset(offset),
     db.select({ total: count() }).from(inventoryMovements).where(whereClause),

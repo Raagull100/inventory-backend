@@ -43,6 +43,13 @@
       "when": 1796085982585,
       "tag": "0005_loose_nighthawk",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796086563324,
+      "tag": "0006_exotic_freak",
+      "breakpoints": true
     }
   ]
 }
