@@ -597,5 +597,28 @@ describe('Inventory adjustments & movement ledger integration (real PostgreSQL)'
         constraint: 'chk_movements_stock_arithmetic',
       }),
     });
+
+    // Direct DB insert with duplicate sequence is rejected by PostgreSQL (23505)
+    const [existingMovement] = await db
+      .select({ sequence: inventoryMovements.sequence })
+      .from(inventoryMovements)
+      .limit(1);
+    await expect(
+      db.insert(inventoryMovements).values({
+        productId,
+        movementType: 'ADJUSTMENT_IN',
+        quantity: 1,
+        previousStock: 5,
+        resultingStock: 6,
+        reason: 'Duplicate sequence bypass',
+        userId: adminId,
+        sequence: existingMovement.sequence,
+      })
+    ).rejects.toMatchObject({
+      cause: expect.objectContaining({
+        code: '23505',
+        constraint: 'uq_movements_sequence',
+      }),
+    });
   });
 });

@@ -91,7 +91,7 @@ export const inventoryMovements = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
-    index('idx_movements_sequence').on(table.sequence),
+    uniqueIndex('uq_movements_sequence').on(table.sequence),
     index('idx_movements_product_sequence').on(table.productId, table.sequence),
     check('chk_movements_quantity_pos', sql`${table.quantity} > 0`),
     check('chk_movements_previous_stock_non_neg', sql`${table.previousStock} >= 0`),
