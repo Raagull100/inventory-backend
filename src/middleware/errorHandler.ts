@@ -84,8 +84,13 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
     return;
   }
 
-  if (typeof err === 'object' && err !== null && 'code' in err) {
-    const mapped = mapDatabaseError(err as PgErrorLike);
+  const pgCandidate =
+    typeof err === 'object' && err !== null && 'cause' in err && typeof (err as { cause?: unknown }).cause === 'object'
+      ? (err as { cause: unknown }).cause
+      : err;
+
+  if (typeof pgCandidate === 'object' && pgCandidate !== null && 'code' in pgCandidate) {
+    const mapped = mapDatabaseError(pgCandidate as PgErrorLike);
     if (mapped) {
       res.status(mapped.statusCode).json({
         error: {

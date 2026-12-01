@@ -74,6 +74,18 @@ describe('errorHandler middleware', () => {
     );
   });
 
+  it('maps Drizzle-wrapped cause PostgreSQL 23505 SKU error to 409 DUPLICATE_SKU', () => {
+    const res = createMockRes();
+    errorHandler({ cause: { code: '23505', constraint: 'uq_products_sku_lower' } }, req, res, next);
+
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        error: expect.objectContaining({ code: 'DUPLICATE_SKU' }),
+      })
+    );
+  });
+
   it('returns 400 INVALID_JSON for malformed JSON body SyntaxError', () => {
     const res = createMockRes();
     const jsonErr = Object.assign(new SyntaxError('Unexpected token'), { status: 400, body: '{bad' });

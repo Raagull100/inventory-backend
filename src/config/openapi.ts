@@ -177,6 +177,95 @@ export const openApiSpec = {
           items: { type: 'array', items: { $ref: '#/components/schemas/SaleItem' } },
         },
       },
+      DashboardSummaryResponse: {
+        type: 'object',
+        required: ['products', 'lowStockProducts', 'categoryBreakdown', 'sales', 'recentMovements'],
+        properties: {
+          products: {
+            type: 'object',
+            required: [
+              'totalProducts',
+              'activeProducts',
+              'inactiveProducts',
+              'lowStockCount',
+              'totalStockUnits',
+              'estimatedRetailValue',
+            ],
+            properties: {
+              totalProducts: { type: 'integer', example: 5 },
+              activeProducts: { type: 'integer', example: 4 },
+              inactiveProducts: { type: 'integer', example: 1 },
+              lowStockCount: { type: 'integer', example: 2 },
+              totalStockUnits: {
+                type: 'string',
+                example: '64',
+                description: 'Exact integer total across all products, returned as a string',
+              },
+              estimatedRetailValue: {
+                type: 'string',
+                example: '2450.00',
+                description: 'Estimated retail value (sum of currentStock * sellingPrice)',
+              },
+            },
+          },
+          lowStockProducts: {
+            type: 'array',
+            items: {
+              type: 'object',
+              required: [
+                'id',
+                'name',
+                'sku',
+                'categoryId',
+                'categoryName',
+                'currentStock',
+                'minimumStock',
+                'isActive',
+              ],
+              properties: {
+                id: { type: 'string', format: 'uuid' },
+                name: { type: 'string' },
+                sku: { type: 'string' },
+                categoryId: { type: 'string', format: 'uuid' },
+                categoryName: { type: 'string', nullable: true },
+                currentStock: { type: 'integer' },
+                minimumStock: { type: 'integer' },
+                isActive: { type: 'boolean' },
+              },
+            },
+          },
+          categoryBreakdown: {
+            type: 'array',
+            items: {
+              type: 'object',
+              required: ['categoryId', 'categoryName', 'productCount', 'totalStock'],
+              properties: {
+                categoryId: { type: 'string', format: 'uuid' },
+                categoryName: { type: 'string' },
+                productCount: { type: 'integer' },
+                totalStock: {
+                  type: 'string',
+                  example: '42',
+                  description: 'Exact integer total in category, returned as a string',
+                },
+              },
+            },
+          },
+          sales: {
+            type: 'object',
+            required: ['completedCount', 'cancelledCount', 'totalRevenue'],
+            properties: {
+              completedCount: { type: 'integer', example: 12 },
+              cancelledCount: { type: 'integer', example: 1 },
+              totalRevenue: { type: 'string', example: '1290.50' },
+            },
+          },
+          recentMovements: {
+            type: 'array',
+            items: { $ref: '#/components/schemas/InventoryMovement' },
+          },
+        },
+      },
     },
   },
   paths: {
@@ -678,6 +767,35 @@ export const openApiSpec = {
           },
           '409': {
             description: 'Sale already cancelled',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+          },
+        },
+      },
+    },
+    '/dashboard/summary': {
+      get: {
+        tags: ['Dashboard'],
+        summary: 'Get dashboard summary (product counts, low-stock items, category breakdown, sales revenue, recent movements)',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'lowStockLimit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 50, default: 10 } },
+          {
+            name: 'recentMovementsLimit',
+            in: 'query',
+            schema: { type: 'integer', minimum: 1, maximum: 50, default: 10 },
+          },
+        ],
+        responses: {
+          '200': {
+            description: 'Dashboard summary payload',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/DashboardSummaryResponse' } } },
+          },
+          '400': {
+            description: 'Invalid query parameter',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
+          },
+          '401': {
+            description: 'Unauthorized',
             content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } },
           },
         },
